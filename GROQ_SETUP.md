@@ -13,7 +13,7 @@ Your tour guide uses Groq AI (llama-3.3-70b-versatile) for intelligent, conversa
 
 2. **Add your Groq API key** to `.env`:
    ```
-   VITE_GROQ_API_KEY=***REMOVED***
+   VITE_GROQ_API_KEY=your_groq_api_key_here
    ```
 
 3. **Restart the dev server**:
