@@ -1,0 +1,491 @@
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { ArrowLeft, Plus, Minus, Play, RotateCcw, Trophy, Info, Wrench, Moon, Target, DoorOpen, ArrowUp, ArrowDown, ArrowRight, ArrowLeftIcon } from 'lucide-react'
+
+const NeutralBuoyancyGame = ({ onBack }) => {
+  const canvasRef = useRef(null)
+  const [gameState, setGameState] = useState('intro') // intro, setup, buoyancy, training, lunar, completed
+  const [gameMode, setGameMode] = useState(null) // 'buoyancy', 'hatch', 'repair', 'handrail'
+  const [weights, setWeights] = useState(50) // kg
+  const [astronautY, setAstronautY] = useState(250)
+  const [astronautX, setAstronautX] = useState(100)
+  const [targetY] = useState(250)
+  const [velocity, setVelocity] = useState(0)
+  const [velocityX, setVelocityX] = useState(0)
+  const [score, setScore] = useState(0)
+  const [totalScore, setTotalScore] = useState(0)
+  const [timeElapsed, setTimeElapsed] = useState(0)
+  const [taskProgress, setTaskProgress] = useState(0)
+  const [showInfo, setShowInfo] = useState(true)
+  const [isNeutral, setIsNeutral] = useState(false)
+  const [completedTasks, setCompletedTasks] = useState([])
+  const [hatchPosition, setHatchPosition] = useState(0) // For hatch game (0-100)
+  const [hatchCollisions, setHatchCollisions] = useState(0)
+  const [repairWires, setRepairWires] = useState([]) // For repair game
+  const [connectedWires, setConnectedWires] = useState(0)
+  const [handrailProgress, setHandrailProgress] = useState(0) // For handrail game (0-5 checkpoints)
+  const [driftCount, setDriftCount] = useState(0)
+  const [lunarSamples, setLunarSamples] = useState([]) // For lunar mode
+  const [collectedSamples, setCollectedSamples] = useState(0)
+  const [buoyancyMeter, setBuoyancyMeter] = useState('neutral')
+  const keysPressed = useRef({})
+  
+  const astronautMass = 80 // kg
+  const suitMass = 120 // kg
+  const waterDensity = 1000 // kg/m³
+  const astronautVolume = 0.25 // m³ (approximate)
+  const gravity = 9.81 // m/s²
+  const dragCoefficient = 0.5
+
+  // Initialize training tasks
+  useEffect(() => {
+    if (gameMode === 'repair') {
+      // Initialize repair wires - 4 pairs to connect
+      const colors = ['#ff4444', '#44ff44', '#4444ff', '#ffff44']
+      const wires = colors.map((color, i) => ({
+        id: i,
+        color,
+        connected: false,
+        sourceX: 100 + i * 30,
+        sourceY: 200,
+        targetX: 400 + i * 30,
+        targetY: 200
+      }))
+      setRepairWires(wires)
+      setConnectedWires(0)
+    } else if (gameMode === 'lunar') {
+      // Initialize lunar samples
+      const samples = []
+      for (let i = 0; i < 5; i++) {
+        samples.push({
+          id: i,
+          x: 100 + Math.random() * 400,
+          y: 420 + Math.random() * 30,
+          collected: false
+        })
+      }
+      setLunarSamples(samples)
+      setCollectedSamples(0)
+    }
+  }, [gameMode])
+
+  // Keyboard controls for training modes
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      keysPressed.current[e.key] = true
+    }
+    const handleKeyUp = (e) => {
+      keysPressed.current[e.key] = false
+    }
+    
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('keyup', handleKeyUp)
+    
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('keyup', handleKeyUp)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (gameState === 'buoyancy' || gameState === 'training' || gameState === 'lunar') {
+      const interval = setInterval(() => {
+        setTimeElapsed((prev) => prev + 0.1)
+        updatePhysics()
+      }, 100)
+      
+      return () => clearInterval(interval)
+    }
+  }, [gameState, weights, velocity, astronautY, astronautX, gameMode])
+
+  useEffect(() => {
+    drawGame()
+  }, [astronautY, astronautX, taskProgress, gameState, gameMode, hatchPosition, repairWires, handrailProgress, lunarSamples, timeElapsed])
+
+  const updatePhysics = () => {
+    // Calculate forces
+    const totalMass = astronautMass + suitMass + weights
+    const buoyancyForce = waterDensity * astronautVolume * gravity
+    const weightForce = totalMass * gravity
+    const netForce = buoyancyForce - weightForce
+    
+    // Calculate drag force (opposes motion)
+    const dragForce = -dragCoefficient * velocity * Math.abs(velocity)
+    
+    // Update velocity and position
+    const acceleration = (netForce + dragForce) / totalMass
+    const newVelocity = velocity + acceleration * 0.1
+    const newY = astronautY + newVelocity * 10
+    
+    // Boundaries
+    const boundedY = Math.max(50, Math.min(450, newY))
+    
+    setVelocity(newVelocity)
+    setAstronautY(boundedY)
+    
+    // Check if neutral (within tolerance)
+    const tolerance = 20
+    const isInNeutralZone = Math.abs(boundedY - targetY) < tolerance
+    setIsNeutral(isInNeutralZone)
+    
+    // Update task progress if neutral
+    if (isInNeutralZone) {
+      setTaskProgress((prev) => {
+        const newProgress = Math.min(100, prev + 0.5)
+        if (newProgress >= 100 && gameState === 'playing') {
+          completeGame()
+        }
+        return newProgress
+      })
+    } else {
+      setTaskProgress((prev) => Math.max(0, prev - 0.2))
+    }
+  }
+
+  const drawGame = () => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    
+    const ctx = canvas.getContext('2d')
+    const width = canvas.width
+    const height = canvas.height
+    
+    // Clear canvas
+    ctx.clearRect(0, 0, width, height)
+    
+    // Draw water background with gradient
+    const gradient = ctx.createLinearGradient(0, 0, 0, height)
+    gradient.addColorStop(0, '#0a4d68')
+    gradient.addColorStop(0.5, '#088395')
+    gradient.addColorStop(1, '#05445e')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, width, height)
+    
+    // Draw bubbles
+    for (let i = 0; i < 20; i++) {
+      const x = (i * 50 + timeElapsed * 20) % width
+      const y = (i * 30 + timeElapsed * 15) % height
+      ctx.beginPath()
+      ctx.arc(x, y, 3, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)'
+      ctx.fill()
+    }
+    
+    // Draw neutral buoyancy zone
+    ctx.fillStyle = 'rgba(0, 255, 136, 0.1)'
+    ctx.fillRect(0, targetY - 20, width, 40)
+    ctx.strokeStyle = isNeutral ? '#00ff88' : '#00cc66'
+    ctx.lineWidth = 2
+    ctx.setLineDash([5, 5])
+    ctx.strokeRect(0, targetY - 20, width, 40)
+    ctx.setLineDash([])
+    
+    // Draw target line
+    ctx.strokeStyle = '#00ff88'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(0, targetY)
+    ctx.lineTo(width, targetY)
+    ctx.stroke()
+    
+    // Draw astronaut (simplified)
+    const astronautX = width / 2
+    
+    // Body
+    ctx.fillStyle = isNeutral ? '#00ff88' : '#ffffff'
+    ctx.beginPath()
+    ctx.arc(astronautX, astronautY, 30, 0, Math.PI * 2)
+    ctx.fill()
+    
+    // Helmet
+    ctx.strokeStyle = '#4da6ff'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(astronautX, astronautY - 10, 20, 0, Math.PI * 2)
+    ctx.stroke()
+    
+    // Arms
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth = 5
+    ctx.beginPath()
+    ctx.moveTo(astronautX - 30, astronautY)
+    ctx.lineTo(astronautX - 50, astronautY + 20)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(astronautX + 30, astronautY)
+    ctx.lineTo(astronautX + 50, astronautY + 20)
+    ctx.stroke()
+    
+    // Legs
+    ctx.beginPath()
+    ctx.moveTo(astronautX - 10, astronautY + 30)
+    ctx.lineTo(astronautX - 15, astronautY + 60)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(astronautX + 10, astronautY + 30)
+    ctx.lineTo(astronautX + 15, astronautY + 60)
+    ctx.stroke()
+    
+    // Draw task object (if playing)
+    if (gameState === 'playing' && taskProgress < 100) {
+      const taskX = width - 100
+      const taskY = targetY
+      
+      // Tool panel
+      ctx.fillStyle = '#666666'
+      ctx.fillRect(taskX - 20, taskY - 30, 40, 60)
+      ctx.strokeStyle = '#ffcc00'
+      ctx.lineWidth = 2
+      ctx.strokeRect(taskX - 20, taskY - 30, 40, 60)
+      
+      // Progress bar on tool
+      ctx.fillStyle = '#00ff88'
+      const progressHeight = (60 * taskProgress) / 100
+      ctx.fillRect(taskX - 15, taskY + 30 - progressHeight, 30, progressHeight)
+    }
+    
+    // Draw direction indicator
+    if (Math.abs(velocity) > 0.01) {
+      const arrowY = astronautY + (velocity > 0 ? 50 : -50)
+      ctx.fillStyle = velocity > 0 ? '#ff4444' : '#4444ff'
+      ctx.beginPath()
+      ctx.moveTo(astronautX, arrowY)
+      ctx.lineTo(astronautX - 10, arrowY + (velocity > 0 ? -10 : 10))
+      ctx.lineTo(astronautX + 10, arrowY + (velocity > 0 ? -10 : 10))
+      ctx.fill()
+    }
+    
+    // Draw labels
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '14px Inter'
+    ctx.fillText('Surface', 10, 30)
+    ctx.fillText('Pool Floor', 10, height - 10)
+    ctx.fillText('Neutral Zone', 10, targetY - 25)
+  }
+
+  const startGame = () => {
+    setGameState('playing')
+    setTimeElapsed(0)
+    setTaskProgress(0)
+    setScore(0)
+  }
+
+  const resetGame = () => {
+    setGameState('setup')
+    setWeights(50)
+    setAstronautY(250)
+    setVelocity(0)
+    setTimeElapsed(0)
+    setTaskProgress(0)
+    setScore(0)
+    setIsNeutral(false)
+  }
+
+  const completeGame = () => {
+    setGameState('completed')
+    const timeBonus = Math.max(0, 100 - Math.floor(timeElapsed))
+    const finalScore = 100 + timeBonus
+    setScore(finalScore)
+  }
+
+  const adjustWeights = (delta) => {
+    setWeights((prev) => Math.max(0, Math.min(200, prev + delta)))
+  }
+
+  return (
+    <div className="w-full h-screen relative flex items-center justify-center">
+      {/* Back Button */}
+      <motion.button
+        initial={{ opacity: 0, x: -20 }}
+        animate={{ opacity: 1, x: 0 }}
+        onClick={onBack}
+        className="absolute top-6 left-6 z-20 glass rounded-full p-3 hover:bg-white hover:bg-opacity-20 transition-all"
+      >
+        <ArrowLeft size={24} />
+      </motion.button>
+
+      {/* Title */}
+      <motion.div
+        initial={{ opacity: 0, y: -20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="absolute top-6 left-1/2 transform -translate-x-1/2 z-20 text-center"
+      >
+        <h2 className="text-3xl md:text-4xl font-bold">Neutral Buoyancy Training</h2>
+        <p className="text-sm text-gray-400 mt-1">Balance your weight to complete the task</p>
+      </motion.div>
+
+      {/* Info Panel */}
+      <AnimatePresence>
+        {showInfo && gameState === 'setup' && (
+          <motion.div
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -20 }}
+            className="absolute top-24 left-6 z-20 glass rounded-xl p-4 max-w-sm"
+          >
+            <button
+              onClick={() => setShowInfo(false)}
+              className="absolute top-2 right-2 p-1 hover:bg-white hover:bg-opacity-10 rounded"
+            >
+              ×
+            </button>
+            <div className="flex items-start gap-2 mb-2">
+              <Info size={20} className="text-blue-400 flex-shrink-0 mt-0.5" />
+              <h3 className="font-semibold">About Neutral Buoyancy</h3>
+            </div>
+            <p className="text-sm text-gray-300 ml-7">
+              NASA trains astronauts underwater to simulate weightlessness. By adjusting weights, 
+              astronauts achieve neutral buoyancy - neither sinking nor floating - allowing them 
+              to practice spacewalk tasks for hours. This training is crucial for ISS maintenance 
+              and repairs.
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Game Canvas */}
+      <div className="relative">
+        <canvas
+          ref={canvasRef}
+          width={600}
+          height={500}
+          className="glass rounded-xl"
+        />
+      </div>
+
+      {/* Controls Panel */}
+      <motion.div
+        initial={{ opacity: 0, x: 20 }}
+        animate={{ opacity: 1, x: 0 }}
+        className="absolute top-24 right-6 z-20 glass rounded-xl p-4 w-64"
+      >
+        <h3 className="font-semibold mb-3">Controls</h3>
+        
+        {gameState === 'setup' && (
+          <div className="space-y-4">
+            <div>
+              <label className="text-sm text-gray-400 mb-2 block">
+                Adjust Weights: {weights} kg
+              </label>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => adjustWeights(-5)}
+                  className="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-red-600 bg-opacity-50 rounded-lg hover:bg-opacity-70 transition-all"
+                >
+                  <Minus size={16} />
+                  -5kg
+                </button>
+                <button
+                  onClick={() => adjustWeights(5)}
+                  className="flex-1 flex items-center justify-center gap-1 px-3 py-2 bg-green-600 bg-opacity-50 rounded-lg hover:bg-opacity-70 transition-all"
+                >
+                  <Plus size={16} />
+                  +5kg
+                </button>
+              </div>
+            </div>
+            
+            <div className="text-xs text-gray-400 bg-blue-900 bg-opacity-20 rounded-lg p-2 border border-blue-500 border-opacity-30">
+              <p className="font-semibold text-blue-300 mb-1">Goal:</p>
+              <p>Add or remove weights to achieve neutral buoyancy in the green zone, then complete the repair task.</p>
+            </div>
+            
+            <button
+              onClick={startGame}
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-blue-600 rounded-lg hover:bg-blue-700 transition-all font-semibold"
+            >
+              <Play size={18} />
+              Start Training
+            </button>
+          </div>
+        )}
+        
+        {gameState === 'playing' && (
+          <div className="space-y-3">
+            <div>
+              <div className="flex justify-between text-sm mb-1">
+                <span className="text-gray-400">Time:</span>
+                <span className="font-mono">{timeElapsed.toFixed(1)}s</span>
+              </div>
+              <div className="flex justify-between text-sm mb-1">
+                <span className="text-gray-400">Weights:</span>
+                <span className="font-mono">{weights} kg</span>
+              </div>
+              <div className="flex justify-between text-sm mb-1">
+                <span className="text-gray-400">Status:</span>
+                <span className={isNeutral ? 'text-green-400' : 'text-yellow-400'}>
+                  {isNeutral ? 'Neutral ✓' : 'Adjusting...'}
+                </span>
+              </div>
+            </div>
+            
+            <div>
+              <div className="flex justify-between text-sm mb-1">
+                <span className="text-gray-400">Task Progress:</span>
+                <span className="font-mono">{taskProgress.toFixed(0)}%</span>
+              </div>
+              <div className="w-full bg-gray-700 rounded-full h-2">
+                <div
+                  className="bg-green-500 h-2 rounded-full transition-all duration-300"
+                  style={{ width: `${taskProgress}%` }}
+                />
+              </div>
+            </div>
+            
+            <button
+              onClick={resetGame}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-gray-600 bg-opacity-50 rounded-lg hover:bg-opacity-70 transition-all text-sm"
+            >
+              <RotateCcw size={16} />
+              Reset
+            </button>
+          </div>
+        )}
+        
+        {gameState === 'completed' && (
+          <div className="space-y-4 text-center">
+            <div className="flex justify-center">
+              <Trophy size={48} className="text-yellow-400" />
+            </div>
+            <h3 className="text-xl font-bold">Training Complete!</h3>
+            <div className="space-y-2">
+              <div className="flex justify-between">
+                <span className="text-gray-400">Time:</span>
+                <span className="font-mono">{timeElapsed.toFixed(1)}s</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-400">Score:</span>
+                <span className="font-mono text-yellow-400">{score}</span>
+              </div>
+            </div>
+            <button
+              onClick={resetGame}
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-blue-600 rounded-lg hover:bg-blue-700 transition-all font-semibold"
+            >
+              <RotateCcw size={18} />
+              Try Again
+            </button>
+          </div>
+        )}
+      </motion.div>
+
+      {/* Physics Info */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="absolute bottom-6 left-1/2 transform -translate-x-1/2 z-20 glass rounded-xl p-4 max-w-2xl"
+      >
+        <div className="text-sm text-gray-300">
+          <p className="font-semibold text-blue-300 mb-1">Real Physics Simulation:</p>
+          <p className="text-xs">
+            Total Mass: {astronautMass + suitMass + weights} kg | 
+            Buoyancy: {(waterDensity * astronautVolume * gravity).toFixed(0)} N | 
+            Weight: {((astronautMass + suitMass + weights) * gravity).toFixed(0)} N
+          </p>
+        </div>
+      </motion.div>
+    </div>
+  )
+}
+
+export default NeutralBuoyancyGame

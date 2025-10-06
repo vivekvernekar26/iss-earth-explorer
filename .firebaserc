@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "vibe-hack"
+  },
+  "targets": {
+    "vibe-hack": {
+      "hosting": {
+        "iss-explorer": [
+          "iss-earth-explorer"
+        ]
+      }
+    }
+  }
+}
